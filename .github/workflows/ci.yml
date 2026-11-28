@@ -14,11 +14,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Linux jobs run on the self-hosted runner, which has the autotools,
-  # gcc with its sanitizers, and setarch installed.
   linux:
     name: Linux ${{ matrix.name }}
-    runs-on: [self-hosted, Linux, X64, libkdtree]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -28,19 +26,24 @@ jobs:
             distcheck: true
           - name: shared
             configure: --enable-shared --disable-static
+          # Sanitized programs, including configure's compiler check,
+          # need a fixed memory layout on kernels with high mmap
+          # randomization
           - name: ASan+UBSan
             cflags: >-
               -g -O1 -fno-omit-frame-pointer
               -fsanitize=address,undefined -fno-sanitize-recover=undefined
+            wrap: setarch x86_64 -R
           - name: TSan
             cflags: -g -O1 -fsanitize=thread
-            # TSan programs, including configure's compiler check, need
-            # a fixed memory layout on kernels with high mmap randomization
             wrap: setarch x86_64 -R
     env:
       ASAN_OPTIONS: detect_leaks=1
     steps:
       - uses: actions/checkout@v7
+
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool
 
       - name: Configure
         run: |

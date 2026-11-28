@@ -15,11 +15,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The self-hosted runner has the autotools and doxygen installed
   build:
-    runs-on: [self-hosted, Linux, X64, libkdtree]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool doxygen
 
       # doxygen-run makes the HTML only; the PDF would need LaTeX
       - name: Build HTML documentation
@@ -34,7 +36,7 @@ jobs:
 
   deploy:
     needs: build
-    runs-on: [self-hosted, Linux, X64, libkdtree]
+    runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
