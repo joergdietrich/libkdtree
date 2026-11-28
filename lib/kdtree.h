@@ -13,7 +13,7 @@
 typedef enum kd_status {
     KD_OK = 0,          /*!<no error */
     KD_ENOMEM,          /*!<memory ran out */
-    KD_EINVAL,          /*!<a required argument is NULL */
+    KD_EINVAL,          /*!<a required argument is NULL, or the metric is unknown */
     KD_ENOPOINTS,       /*!<no points were given */
     KD_EDIM,            /*!<dim is below 1, or not 2 for a spherical tree */
     KD_ENAN,            /*!<a point or box coordinate is NaN */

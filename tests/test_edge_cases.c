@@ -94,14 +94,16 @@ check_queues(void)
 }
 
 /* Asking a tree of NPOINTS points for SIZE_MAX nearest neighbors
-   returns all of them, and asking for 0 returns none */
+   returns all of them, and asking for 0 returns none. A NaN point or
+   radius finds nothing. */
 static void
 check_q_limits(kd_metric metric)
 {
     static struct kd_point points[NPOINTS];
     static float coords[NPOINTS][2];
     float min[2] = { 0, -M_PI / 2 }, max[2] = { 2 * M_PI, M_PI / 2 };
-    float p[2] = { 1, 0 };
+    float p[2] = { 1, 0 }, nan_p[2] = { NAN, 0 };
+    struct kd_hit hit;
     kd_tree *tree;
     kd_pqueue *res;
     int i;
@@ -125,6 +127,21 @@ check_q_limits(kd_metric metric)
 
     res = kd_qnearest(tree, p, 100, 0, NULL);
     CHECK(res && kd_pqsize(res) == 0, "q-nearest search for 0 points");
+    kd_pqfree(res);
+
+    CHECK(!kd_nearest(tree, nan_p, 100, &hit) &&
+          !kd_nearest(tree, p, NAN, &hit), "Nearest neighbor found for NaN");
+    res = kd_qnearest(tree, nan_p, 100, 10, NULL);
+    CHECK(res && kd_pqsize(res) == 0, "q-nearest search found NaN point");
+    kd_pqfree(res);
+    res = kd_qnearest(tree, p, NAN, 10, NULL);
+    CHECK(res && kd_pqsize(res) == 0, "q-nearest search found NaN radius");
+    kd_pqfree(res);
+    res = kd_range(tree, nan_p, 100, KD_ORDERED, NULL);
+    CHECK(res && kd_pqsize(res) == 0, "Range search found NaN point");
+    kd_pqfree(res);
+    res = kd_range(tree, p, NAN, KD_UNORDERED, NULL);
+    CHECK(res && kd_pqsize(res) == 0, "Range search found NaN radius");
     kd_pqfree(res);
     kd_free(tree);
 }
@@ -174,6 +191,15 @@ main()
           "Tree built from no point array");
     CHECK(!kd_build(&point, 1, 0, KD_CARTESIAN, min, max, NULL, NULL, 1,
                     &status) && status == KD_EDIM, "Tree built with dim 0");
+    CHECK(!kd_build(&point, 1, 2, (kd_metric) 7, min, max, NULL, NULL, 1,
+                    &status) && status == KD_EINVAL,
+          "Tree built with an unknown metric");
+
+    /* Accessors and kd_dist_sq accept NULL */
+    CHECK(kd_tree_size(NULL) == 0 && kd_tree_dim(NULL) == 0 &&
+          kd_tree_metric(NULL) == KD_CARTESIAN, "Accessors fail on NULL");
+    CHECK(kd_dist_sq(NULL, coords, coords) == -1,
+          "kd_dist_sq without a tree");
 
     /* Searches reject a missing tree or point */
     CHECK(!kd_nearest(NULL, coords, 1, &hit), "kd_nearest without a tree");

@@ -119,6 +119,10 @@ main(int argc, char **argv)
     }
     s = strcmp(argv[1], "spherical") ? &cartesian : &spherical;
     n = strtoul(argv[2], NULL, 10);
+    if (n == 0) {
+        fprintf(stderr, "%s: need at least one point\n", argv[0]);
+        return EXIT_FAILURE;
+    }
     nthreads = atoi(argv[3]);
 
 #ifndef HAVE_GETTIMEOFDAY

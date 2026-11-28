@@ -15,8 +15,9 @@ kd_sph_dist(const float *x, const float *y)
     sra = sin((x[0] - y[0]) / 2);
     h = sdec * sdec + cos(x[1]) * cos(y[1]) * sra * sra;
 
-    /* Rounding can push h past 1 for antipodal points */
-    return 2 * asin(sqrt(fmin(h, 1.0)));
+    /* Rounding can push h past 1 for antipodal points. A NaN h stays
+       NaN, which fmin() would turn into 1. */
+    return 2 * asin(sqrt(h > 1 ? 1 : h));
 }
 
 static float

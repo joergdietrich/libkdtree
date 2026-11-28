@@ -141,7 +141,7 @@ _qnearest(struct kd_search *s, const struct kdNode *node)
 
     if (kd_isleaf(node)) {
         dist_sq = s->tree->ops->dist_sq(node->location, s->p, s->tree->dim);
-        if (dist_sq >= s->r)
+        if (!(dist_sq < s->r))
             return 1;
         if (!_addHit(s->res, node, dist_sq))
             return 0;
@@ -214,7 +214,7 @@ _range(struct kd_search *s, const struct kdNode *node)
 
     if (kd_isleaf(node)) {
         dist_sq = s->tree->ops->dist_sq(node->location, s->p, s->tree->dim);
-        return dist_sq >= s->r || _addHit(s->res, node, dist_sq);
+        return !(dist_sq < s->r) || _addHit(s->res, node, dist_sq);
     }
     _children(node, s->p, &nearer, &further);
     if (!_range(s, nearer))

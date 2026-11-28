@@ -46,7 +46,7 @@ kd_strerror(kd_status status)
     case KD_ENOMEM:
         return "out of memory";
     case KD_EINVAL:
-        return "missing argument";
+        return "missing or invalid argument";
     case KD_ENOPOINTS:
         return "no points";
     case KD_EDIM:
@@ -276,7 +276,7 @@ kd_build(struct kd_point *points, size_t n, int dim, kd_metric metric,
 
     if (!points || n == 0)
         return _fail(status, KD_ENOPOINTS);
-    if (!min || !max)
+    if (!min || !max || (metric != KD_CARTESIAN && metric != KD_SPHERICAL))
         return _fail(status, KD_EINVAL);
     if (dim < 1 || (metric == KD_SPHERICAL && dim != 2))
         return _fail(status, KD_EDIM);
@@ -430,30 +430,30 @@ kd_free(kd_tree *tree)
 }
 
 /*!
- * \brief the number of points in a tree
+ * \brief the number of points in a tree, or 0 for NULL
  */
 size_t
 kd_tree_size(const kd_tree *tree)
 {
-    return tree->n;
+    return tree ? tree->n : 0;
 }
 
 /*!
- * \brief the number of coordinates per point of a tree
+ * \brief the number of coordinates per point of a tree, or 0 for NULL
  */
 int
 kd_tree_dim(const kd_tree *tree)
 {
-    return tree->dim;
+    return tree ? tree->dim : 0;
 }
 
 /*!
- * \brief the metric of a tree
+ * \brief the metric of a tree, or KD_CARTESIAN for NULL
  */
 kd_metric
 kd_tree_metric(const kd_tree *tree)
 {
-    return tree->metric;
+    return tree ? tree->metric : KD_CARTESIAN;
 }
 
 /*!
@@ -466,10 +466,13 @@ kd_tree_metric(const kd_tree *tree)
  * \param b the second point
  *
  * \return the squared Euclidean distance for a Cartesian tree, or the
- * squared great-circle distance in radians² for a spherical tree
+ * squared great-circle distance in radians² for a spherical tree, or
+ * -1 if any argument is NULL
  */
 float
 kd_dist_sq(const kd_tree *tree, const float *a, const float *b)
 {
+    if (!tree || !a || !b)
+        return -1;
     return tree->ops->dist_sq(a, b, tree->dim);
 }
