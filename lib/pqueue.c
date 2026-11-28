@@ -10,18 +10,18 @@
 
 #define PQPRIO(p) (p->dist_sq)
 
-static int floorLog2(uint32_t n);
-static int is_max_level(int i);
-static uint32_t get_max_index(struct pqueue *q);
-static uint32_t pq_get_min_child_index(struct pqueue *q, uint32_t i);
-static uint32_t pq_get_max_child_index(struct pqueue *q, uint32_t i);
-static void pq_swap_nodes(struct pqueue *q, uint32_t i, uint32_t j);
-static void trickle_down(struct pqueue *q, uint32_t i);
-static void trickle_down_min(struct pqueue *q, uint32_t i);
-static void trickle_down_max(struct pqueue *q, uint32_t i);
-static void bubble_up(struct pqueue *q, uint32_t i);
-static void bubble_up_min(struct pqueue *q, uint32_t i);
-static void bubble_up_max(struct pqueue *q, uint32_t i);
+static int floorLog2(size_t n);
+static int is_max_level(size_t i);
+static size_t get_max_index(const kd_pqueue *q);
+static size_t pq_get_min_child_index(kd_pqueue *q, size_t i);
+static size_t pq_get_max_child_index(kd_pqueue *q, size_t i);
+static void pq_swap_nodes(kd_pqueue *q, size_t i, size_t j);
+static void trickle_down(kd_pqueue *q, size_t i);
+static void trickle_down_min(kd_pqueue *q, size_t i);
+static void trickle_down_max(kd_pqueue *q, size_t i);
+static void bubble_up(kd_pqueue *q, size_t i);
+static void bubble_up_min(kd_pqueue *q, size_t i);
+static void bubble_up_max(kd_pqueue *q, size_t i);
 
 
 
@@ -31,35 +31,16 @@ static void bubble_up_max(struct pqueue *q, uint32_t i);
  *
  */
 
-/*
-   Returns the floor form of a binary logarithm for a 32 bit integer.
-   -1 is returned if n is 0.
-   Ripped off wikipedia.
-*/
+/* Returns the floor of the binary logarithm of n, or -1 if n is 0 */
 static inline int
-floorLog2(uint32_t n)
+floorLog2(size_t n)
 {
-    uint32_t pos = 0;
-    if (n >= 1 << 16) {
-        n >>= 16;
-        pos += 16;
+    int pos = -1;
+
+    while (n) {
+        n >>= 1;
+        pos++;
     }
-    if (n >= 1 << 8) {
-        n >>= 8;
-        pos += 8;
-    }
-    if (n >= 1 << 4) {
-        n >>= 4;
-        pos += 4;
-    }
-    if (n >= 1 << 2) {
-        n >>= 2;
-        pos += 2;
-    }
-    if (n >= 1 << 1)
-        pos += 1;
-    if (n == 0)
-        return -1;
     return pos;
 }
 
@@ -69,7 +50,7 @@ floorLog2(uint32_t n)
    (min-sorted level). 
 */
 static inline int
-is_max_level(int i)
+is_max_level(size_t i)
 {
     return floorLog2(i) % 2;
 }
@@ -78,9 +59,9 @@ is_max_level(int i)
 
 /* Swap nodes i and j in the priority queue q */
 static void
-pq_swap_nodes(struct pqueue *q, uint32_t i, uint32_t j)
+pq_swap_nodes(kd_pqueue *q, size_t i, size_t j)
 {
-    struct resItem *tmp;
+    struct kd_hit *tmp;
 
     tmp = q->d[i];
     q->d[i] = q->d[j];
@@ -89,11 +70,11 @@ pq_swap_nodes(struct pqueue *q, uint32_t i, uint32_t j)
 
 
 /* Return the array index of the maximum node */
-static uint32_t
-get_max_index(struct pqueue *q)
+static size_t
+get_max_index(const kd_pqueue *q)
 {
 
-    uint32_t i;
+    size_t i;
     if (!q)
         return 0;
 
@@ -143,7 +124,7 @@ get_max_index(struct pqueue *q)
 
 /* Move a node up the tree */
 static void
-bubble_up_min(struct pqueue *q, uint32_t i)
+bubble_up_min(kd_pqueue *q, size_t i)
 {
     /*
      * if node has a grandparent 
@@ -156,7 +137,7 @@ bubble_up_min(struct pqueue *q, uint32_t i)
 
 
 static void
-bubble_up_max(struct pqueue *q, uint32_t i)
+bubble_up_max(kd_pqueue *q, size_t i)
 {
     /*
      * if node has a grandparent 
@@ -169,7 +150,7 @@ bubble_up_max(struct pqueue *q, uint32_t i)
 
 
 static void
-bubble_up(struct pqueue *q, uint32_t i)
+bubble_up(kd_pqueue *q, size_t i)
 {
     if (!is_max_level(i)) {
         if (i > 1 && PQPRIO(q->d[i]) > PQPRIO(q->d[i / 2])) {
@@ -197,10 +178,10 @@ bubble_up(struct pqueue *q, uint32_t i)
 
 /* Get index of the smallest child or grandchild of q->d[i].
    Caller must ensure that q->d[i] has at least one child. */
-static uint32_t
-pq_get_min_child_index(struct pqueue *q, uint32_t i)
+static size_t
+pq_get_min_child_index(kd_pqueue *q, size_t i)
 {
-    uint32_t m;
+    size_t m;
 
     /*
      * First Child 
@@ -241,10 +222,10 @@ pq_get_min_child_index(struct pqueue *q, uint32_t i)
 
 /* Get index of the largest children and grandchildren of q->d[i].
    Caller must ensure that q->d[i] has at least one child. */
-static uint32_t
-pq_get_max_child_index(struct pqueue * q, uint32_t i)
+static size_t
+pq_get_max_child_index(kd_pqueue * q, size_t i)
 {
-    uint32_t m;
+    size_t m;
 
     /*
      * First Child 
@@ -286,7 +267,7 @@ pq_get_max_child_index(struct pqueue * q, uint32_t i)
 
 /* Move a node down the tree */
 static void
-trickle_down(struct pqueue *q, uint32_t i)
+trickle_down(kd_pqueue *q, size_t i)
 {
     if (is_max_level(i))
         trickle_down_max(q, i);
@@ -296,9 +277,9 @@ trickle_down(struct pqueue *q, uint32_t i)
 
 
 static void
-trickle_down_max(struct pqueue *q, uint32_t i)
+trickle_down_max(kd_pqueue *q, size_t i)
 {
-    uint32_t m;
+    size_t m;
 
     /*
      * if A[i] has children 
@@ -328,9 +309,9 @@ trickle_down_max(struct pqueue *q, uint32_t i)
 }
 
 static void
-trickle_down_min(struct pqueue *q, uint32_t i)
+trickle_down_min(kd_pqueue *q, size_t i)
 {
-    uint32_t m;
+    size_t m;
 
     /*
      * if A[i] has children 
@@ -371,180 +352,177 @@ trickle_down_min(struct pqueue *q, uint32_t i)
  */
 
 /*
- * Initializes the priority queue q, or allocates a new one if q is
- * NULL. Slot 0 is unused, so the n slots allocated up front hold n - 1
- * items. The queue doubles whenever it fills up. An n of 0 counts as 1.
- * Returns the queue, or NULL on error.
+ * Returns an empty queue with n slots allocated up front. Slot 0 is
+ * unused, so they hold n - 1 hits; an n below 2 counts as 2. The
+ * queue doubles whenever it fills up. An unordered queue skips the
+ * heap ordering. Returns NULL if memory runs out.
  */
-struct pqueue *
-kd_pqinit(struct pqueue *q, uint32_t n)
+kd_pqueue *
+kd_pqinit(size_t n, int ordered)
 {
-    struct pqueue *tmp = q;
+    kd_pqueue *q;
 
-    if (n == 0)
-        n = 1;
-    if (!q && !(q = malloc(sizeof(struct pqueue)))) {
+    if (n < 2)
+        n = 2;
+    if (n > SIZE_MAX / sizeof *q->d || !(q = malloc(sizeof *q)))
         return NULL;
-    }
-    if (!(q->d = malloc(sizeof(struct resItem *) * n))) {
-        if (!tmp)
-            free(q);
+    if (!(q->d = malloc(n * sizeof *q->d))) {
+        free(q);
         return NULL;
     }
     q->avail = n;
     q->size = 1;
+    q->ordered = ordered;
     return q;
 }
 
 
 /*
- * Inserts the item d into the queue q. Returns 1 on success, or 0 if
- * q is NULL or the queue could not grow.
+ * Inserts hit into the queue q. Returns 1 on success, or 0 if the
+ * queue could not grow.
  */
 int
-kd_pqinsert(struct pqueue *q, struct resItem *d)
+kd_pqinsert(kd_pqueue *q, struct kd_hit *hit)
 {
-    struct resItem **tmp;
-    uint32_t i, newsize;
-    size_t bytes;
-
-    if (!q)
-        return 0;
+    struct kd_hit **tmp;
+    size_t i;
 
     if (q->size >= q->avail) {
-        if (q->avail == UINT32_MAX)
-            return 0;
-        newsize = q->avail > UINT32_MAX / 2 ? UINT32_MAX : 2 * q->avail;
-        bytes = sizeof *tmp * (size_t) newsize;
-        if (bytes / sizeof *tmp != newsize || !(tmp = realloc(q->d, bytes)))
+        if (q->avail > SIZE_MAX / 2 / sizeof *tmp ||
+            !(tmp = realloc(q->d, 2 * q->avail * sizeof *tmp)))
             return 0;
         q->d = tmp;
-        q->avail = newsize;
+        q->avail *= 2;
     }
-
-    /*
-     * insert item 
-     */
     i = q->size++;
-    q->d[i] = d;
-    bubble_up(q, i);
+    q->d[i] = hit;
+    if (q->ordered)
+        bubble_up(q, i);
     return 1;
 }
 
 
 /*!
- * \brief remove the highest-ranking (minimum) item from the queue.
+ * \brief the number of hits in a queue
  *
- * \param q a pointer to a priority queue.
- *  
- * \param d a pointer to the struct resItem * variable that will hold the datum
- * corresponding to the queue item removed.
+ * \param q a queue returned by a search
  *
- * \return non-NULL if an item has been removed. The variable that d
- * points to now contains the datum associated with the item in
- * question; or NULL if item could be removed. Either the queue
- * pointer provided was NULL, or the queue was empty. The chunk of
- * memory that d points to has not been modified.
+ * \return the number of hits still in q, or 0 if q is NULL
  */
-struct resItem **
-pqremove_min(struct pqueue *q, struct resItem **d)
+size_t
+kd_pqsize(const kd_pqueue *q)
+{
+    return q ? q->size - 1 : 0;
+}
+
+
+/*!
+ * \brief remove the nearest hit from a queue
+ *
+ * The hits of an unordered queue come out in no particular order.
+ *
+ * \param q a queue returned by a search
+ *
+ * \param hit set to the hit removed, which the caller frees with
+ * free()
+ *
+ * \return 1 if a hit was removed, or 0 if q is NULL or empty
+ */
+int
+kd_pqremove_min(kd_pqueue *q, struct kd_hit **hit)
 {
     if (!q || q->size == 1)
-        return NULL;
-    *d = q->d[1];
+        return 0;
+    if (!q->ordered) {
+        *hit = q->d[--q->size];
+        return 1;
+    }
+    *hit = q->d[1];
     q->d[1] = q->d[--q->size];
     trickle_down(q, 1);
-    return d;
+    return 1;
 }
 
 
 /*!
- * \brief remove the lowest-ranking (maximum) item from the queue.
+ * \brief remove the farthest hit from a queue
  *
- * \param q a pointer to a priority queue.
+ * The hits of an unordered queue come out in no particular order.
  *
- * \param d a pointer to the struct resItem * variable that will hold the datum
- * corresponding to the queue item removed.
+ * \param q a queue returned by a search
  *
- * \return non-NULL if an item has been removed. The variable that d
- * points to now contains the datum associated with the item in
- * question; or NULL if item could be removed. Either the queue
- * pointer provided was NULL, or the queue was empty. The chunk of
- * memory that d points to has not been modified.
+ * \param hit set to the hit removed, which the caller frees with
+ * free()
+ *
+ * \return 1 if a hit was removed, or 0 if q is NULL or empty
  */
-struct resItem **
-pqremove_max(struct pqueue *q, struct resItem **d)
+int
+kd_pqremove_max(kd_pqueue *q, struct kd_hit **hit)
 {
-    uint32_t i;
+    size_t i;
 
     if (!q || q->size == 1)
-        return NULL;
+        return 0;
+    if (!q->ordered) {
+        *hit = q->d[--q->size];
+        return 1;
+    }
     i = get_max_index(q);
-    *d = q->d[i];
+    *hit = q->d[i];
     q->d[i] = q->d[--q->size];
     trickle_down(q, i);
-    return d;
+    return 1;
 }
 
 
 /*!
- * \brief access highest-ranking (minimum) item without removing it.
+ * \brief look at the nearest hit of a queue without removing it
  *
- * \param q a pointer to a priority queue.
+ * \param q a queue returned by a search
  *
- * \param d a pointer to the struct resItem * variable that will hold the datum
- * corresponding to the highest-ranking item.
- *                
- * \return non-NULL in case of success. The variable that d points to
- * now contains the datum associated with the highest-ranking item;
- * NULL in case of failure. Either the queue pointer provided was
- * NULL, or the queue was empty. The chunk of memory that d points to
- * has not been modified.
+ * \param hit set to the hit, which stays in the queue
+ *
+ * \return 1 if q has a hit, or 0 if q is NULL or empty
  */
-struct resItem **
-pqpeek_min(struct pqueue *q, struct resItem **d)
+int
+kd_pqpeek_min(const kd_pqueue *q, struct kd_hit **hit)
 {
     if (!q || q->size == 1)
-        return NULL;
-    *d = q->d[1];
-    return d;
+        return 0;
+    *hit = q->d[q->ordered ? 1 : q->size - 1];
+    return 1;
 }
 
 
 /*!
- * \brief access lowest-ranking (maximum) item without removing it.
+ * \brief look at the farthest hit of a queue without removing it
  *
- * \param q a pointer to a priority queue.
+ * \param q a queue returned by a search
  *
- * \param d a pointer to the struct resItem * variable that will hold the datum
- * corresponding to the highest-ranking item.
- *                
- * \return non-NULL in case of success. The variable that d points to
- * now contains the datum associated with the highest-ranking item;
- * NULL in case of failure. Either the queue pointer provided was
- * NULL, or the queue was empty. The chunk of memory that d points to
- * has not been modified.
+ * \param hit set to the hit, which stays in the queue
+ *
+ * \return 1 if q has a hit, or 0 if q is NULL or empty
  */
-struct resItem **
-pqpeek_max(struct pqueue *q, struct resItem **d)
+int
+kd_pqpeek_max(const kd_pqueue *q, struct kd_hit **hit)
 {
     if (!q || q->size == 1)
-        return NULL;
-    *d = q->d[get_max_index(q)];
-    return d;
+        return 0;
+    *hit = q->d[q->ordered ? get_max_index(q) : q->size - 1];
+    return 1;
 }
 
 
 /*!
- * \brief free a result queue and the items still in it
+ * \brief free a queue and the hits still in it
  *
- * \param q a queue returned by a search, or NULL. Items already taken
- * out with pqremove_min() or pqremove_max() are the caller's to free.
+ * \param q a queue returned by a search, or NULL. Hits already taken
+ * out are the caller's to free.
  */
 void
-pqfree(struct pqueue *q)
+kd_pqfree(kd_pqueue *q)
 {
-    uint32_t i;
+    size_t i;
 
     if (!q)
         return;

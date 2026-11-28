@@ -5,6 +5,7 @@
 #define KD_INTERNAL static
 
 #include "pqueue.c"
-#include "kdtree_common.c"
+#include "kdtree_build.c"
+#include "kdtree_search.c"
 #include "kdtree_cartesian.c"
 #include "kdtree_spherical.c"

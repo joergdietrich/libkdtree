@@ -1,5 +1,6 @@
 /* Nearest-neighbor searches in 3-d Euclidean space */
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -27,10 +28,10 @@ main(void)
     struct kd_point points[NPOINTS];
     float min[DIM] = { 0, 0, 0 }, max[DIM] = { 1, 1, 1 };
     float query[DIM] = { 0.5, 0.5, 0.5 };
-    float dist_sq;
-    struct kdNode *tree, *nearest;
-    struct pqueue *res;
-    struct resItem *item;
+    struct kd_hit nearest, *hit;
+    kd_status status;
+    kd_tree *tree;
+    kd_pqueue *res;
     int i, j;
 
     /* Random points in the unit cube, each tagged with an id */
@@ -43,31 +44,33 @@ main(void)
     }
 
     /* min and max bound all points. One thread builds the tree. */
-    tree = kd_buildTree(points, NPOINTS, copy_id, free, min, max, DIM, 1);
-    if (!tree)
+    tree = kd_build(points, NPOINTS, DIM, KD_CARTESIAN, min, max, copy_id,
+                    free, 1, &status);
+    if (!tree) {
+        fprintf(stderr, "kd_build: %s\n", kd_strerror(status));
         return EXIT_FAILURE;
-
-    /* Search radius (squared) larger than the cube's diagonal, so a
-       neighbor is always found. On return dist_sq holds the squared
-       distance to the nearest neighbor. */
-    dist_sq = DIM;
-    nearest = kd_nearest(tree, query, &dist_sq, DIM);
-    printf("Nearest neighbor: point %d at distance %.4f\n",
-           *(int *) nearest->data, sqrt(dist_sq));
-
-    /* The 5 nearest neighbors come back in a priority queue */
-    dist_sq = DIM;
-    if (!(res = kd_qnearest(tree, query, &dist_sq, 5, DIM)))
-        return EXIT_FAILURE;
-
-    /* pqremove_min hands out the items by increasing distance */
-    while (pqremove_min(res, &item)) {
-        printf("  point %d at distance %.4f\n",
-               *(int *) item->node->data, sqrt(item->dist_sq));
-        free(item);
     }
-    pqfree(res);
 
-    kd_destroyTree(tree, free);
+    /* The squared search radius DIM covers the whole cube, so a
+       neighbor is always found */
+    if (kd_nearest(tree, query, DIM, &nearest))
+        printf("Nearest neighbor: point %d at distance %.4f\n",
+               *(int *) nearest.data, sqrt(nearest.dist_sq));
+
+    /* The 5 nearest neighbors come back in a queue */
+    if (!(res = kd_qnearest(tree, query, DIM, 5, &status))) {
+        fprintf(stderr, "kd_qnearest: %s\n", kd_strerror(status));
+        return EXIT_FAILURE;
+    }
+
+    /* kd_pqremove_min hands out the hits by increasing distance */
+    while (kd_pqremove_min(res, &hit)) {
+        printf("  point %d at distance %.4f\n", *(int *) hit->data,
+               sqrt(hit->dist_sq));
+        free(hit);
+    }
+    kd_pqfree(res);
+
+    kd_free(tree);
     return EXIT_SUCCESS;
 }
