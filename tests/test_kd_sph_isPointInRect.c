@@ -117,32 +117,18 @@ main()
 	0};
 
     int i;
-    kd_point *point;
-    kdNode *node;
-
-    point = kd_malloc(sizeof(kd_point), "kd_point");
-    point->point = kd_malloc(2 * sizeof(float), "point position");
-    point->data = NULL;
     for(i = 0; i < NTESTS; i++) {
-	point->point[0] = pointList[i][0];
-	point->point[1] = pointList[i][1];
-	if ((node = kd_buildTree(point, 1, NULL, NULL, point->point,
-				 point->point, 2, 1)) == NULL)
-	    exit(EXIT_FAILURE);
-	if (truthList[i] != kd_sph_isPointInRect(node, minList[i], 
+	if (truthList[i] != kd_sph_isPointInRect(pointList[i], minList[i],
 						 maxList[i])) {
-	    fprintf(stderr, "Test %d, Point (%.3f, %.3f)\n", i, 
-		    point->point[0], point->point[1]);
-	    fprintf(stderr, 
+	    fprintf(stderr, "Test %d, Point (%.3f, %.3f)\n", i,
+		    pointList[i][0], pointList[i][1]);
+	    fprintf(stderr,
 		    "Rectangle corners min (%.3f, %.3f), max (%.3f, %.3f)\n",
-		    minList[i][0], minList[i][1], maxList[i][0], 
+		    minList[i][0], minList[i][1], maxList[i][0],
 		    maxList[i][1]);
 	    fprintf(stderr, "Expected truth value: %d\n", truthList[i]);
 	    exit(EXIT_FAILURE);
 	}
-	kd_destroyTree(node, NULL);
     }
-    free(point->point);
-    free(point);
     return 0;
 }

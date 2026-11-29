@@ -3,7 +3,7 @@
 AC_PREREQ(2.59)
 AC_INIT(libkdtree, 0.5.0, astro@joergdietrich.com)
 AM_INIT_AUTOMAKE(foreign)
-AC_CONFIG_SRCDIR([lib/kdtree_common.c])
+AC_CONFIG_SRCDIR([lib/kdtree_build.c])
 AC_CONFIG_HEADER([config.h])
 
 # Optional features

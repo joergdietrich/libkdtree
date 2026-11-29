@@ -65,32 +65,23 @@ main()
 
 
     int i;
-    kd_point *point;
-    kdNode *node;
+    struct kdNode node;
 
-    point = kd_malloc(sizeof(kd_point), "kd_point");
-    point->point = kd_malloc(2 * sizeof(float), "point position");
-    point->data = NULL;
+    memset(&node, 0, sizeof node);
     for(i = 0; i < NTESTS; i++) {
-	point->point[0] = minListTest[i][0];
-	point->point[1] = minListTest[i][1];
-	if ((node = kd_buildTree(point, 1, NULL, NULL, minListTest[i],
-				 maxListTest[i], 2, 1)) == NULL)
-	    return 1;
-	if (truthList[i] != kd_sph_isRectInRect(node, minList[i],
+	node.min = minListTest[i];
+	node.max = maxListTest[i];
+	if (truthList[i] != kd_sph_isRectInRect(&node, minList[i],
 						maxList[i])) {
 	    fprintf(stderr, "Rectangle (%.3f, %.3f) (%.3f, %.3f)\n",
-		    minList[i][0], minList[i][1], maxList[i][0], 
+		    minList[i][0], minList[i][1], maxList[i][0],
 		    maxList[i][1]);
 	    fprintf(stderr, "Test rectangle (%.3f, %.3f) (%.3f, %.3f)\n",
-		    minListTest[i][0], minListTest[i][1], maxListTest[i][0], 
+		    minListTest[i][0], minListTest[i][1], maxListTest[i][0],
 		    maxListTest[i][1]);
 	    fprintf(stderr, "Expected truth value: %d\n", truthList[i]);
 	    return 1;
 	}
-	kd_destroyTree(node, NULL);
     }
-    free(point->point);
-    free(point);
     return 0;
 }

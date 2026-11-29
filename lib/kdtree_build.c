@@ -1,9 +1,6 @@
-/*!\file kdtree_common.c
- * \brief Routines common to the Cartesian and spherical kd-tree versions
- *
+/*!\file kdtree_build.c
+ * \brief Building and freeing trees, and the tree accessors
  */
-
-#include <limits.h>
 
 #include "kdtree_internal.h"
 
@@ -11,7 +8,7 @@
 struct kd_thread_data {
     int max_threads;
     struct kd_point *points;    /* points of the subtree */
-    unsigned long nPoints;      /* number of points */
+    size_t nPoints;             /* number of points */
     void *(*constr) (void *);
     struct kdNode *nodes;       /* the subtree's 2 * nPoints - 1 nodes */
     float *coords;              /* their coordinates, 3 * dim per node */
@@ -21,24 +18,6 @@ struct kd_thread_data {
 
 static void *kd_doBuildTree(void *threadarg);
 
-
-
-
-/* ********************************************************************
-
-   general utility functions 
-
-   ********************************************************************* */
-
-inline void *
-kd_malloc(size_t size, const char *msg)
-{
-    void *ptr;
-    if ((ptr = malloc(size)) == NULL)
-        perror(msg);
-    return ptr;
-}
-
 inline float
 kd_sqr(float x)
 {
@@ -46,86 +25,41 @@ kd_sqr(float x)
 }
 
 inline int
-kd_isleaf(struct kdNode *n)
+kd_isleaf(const struct kdNode *n)
 {
     return (n->left || n->right) ? 0 : 1;
 }
 
-/* Returns an empty result queue for a search for the q nearest
-   neighbors. The search compares against q + 1, so q is lowered by one
-   if that would wrap around. The queue starts with room for the q + 1
-   items, or with 1024 slots if q is larger, and doubles as it fills. */
-struct pqueue *
-kd_qinit(unsigned int *q)
-{
-    if (*q == UINT_MAX)
-        *q = UINT_MAX - 1;
-    return kd_pqinit(NULL, *q < 1022 ? *q + 2 : 1024);
-}
-
-/* end utility functions */
-
-/* *******************************************************************
-   
-   Helper functions for debugging
-
-   ******************************************************************* */
-
 /*!
- * \brief print a node to stdout for debugging
+ * \brief describe a status
  *
- * Prints the node's address, location, split axis, bounding box and
- * children. Only the first two coordinates are shown.
+ * \param status a status set by kd_build() or a search
  *
- * \param node the node to print. A NULL node prints a notice to stderr.
- *
- * \param printData a function that prints the node's data, or NULL to
- * print the data pointer instead.
+ * \return a short description, which the caller must not free
  */
-void
-kd_printNode(struct kdNode *node, void (*printData) (void *))
+const char *
+kd_strerror(kd_status status)
 {
-    if (!node) {
-        fprintf(stderr, "Node is empty.\n");
-        return;
+    switch (status) {
+    case KD_OK:
+        return "no error";
+    case KD_ENOMEM:
+        return "out of memory";
+    case KD_EINVAL:
+        return "missing or invalid argument";
+    case KD_ENOPOINTS:
+        return "no points";
+    case KD_EDIM:
+        return "invalid dimension";
+    case KD_ENAN:
+        return "NaN coordinate";
+    case KD_ETOOMANY:
+        return "too many points";
+    case KD_ECONSTR:
+        return "constructor failed";
     }
-    printf("Node %p at (%f, %f)\n", (void *) node, node->location[0],
-           node->location[1]);
-
-    printf("Split axis: %d\n", node->split);
-    printf("Corners: (%f, %f)\t(%f, %f)\n", node->min[0], node->min[1],
-           node->max[0], node->max[1]);
-    printf("Children: %p\t%p\n", (void *) node->left, (void *) node->right);
-    if (printData && node->data)
-        printData(node->data);
-    else
-        printf("Data: %p\n", node->data);
-
-    printf("\n");
-
+    return "unknown error";
 }
-
-/*!
- * \brief print the points of a tree to stdout for debugging
- *
- * Prints the first two coordinates of each point, one point per line,
- * in tree order.
- *
- * \param node the root of the tree, or of the subtree, to print.
- */
-void
-kd_printTree(struct kdNode *node)
-{
-    if (node == NULL)
-        return;
-
-    kd_printTree(node->left);
-    if (kd_isleaf(node) && node->location)
-        printf("%f\t%f\n", node->location[0], node->location[1]);
-    kd_printTree(node->right);
-}
-
-/* End helper functions */
 
 /* ******************************************************************
    
@@ -133,7 +67,7 @@ kd_printTree(struct kdNode *node)
 
    ******************************************************************** */
 static void
-_swapPoints(struct kd_point *points, unsigned long i, unsigned long j)
+_swapPoints(struct kd_point *points, size_t i, size_t j)
 {
     struct kd_point tmp = points[i];
 
@@ -143,8 +77,8 @@ _swapPoints(struct kd_point *points, unsigned long i, unsigned long j)
 
 /* Median of the coordinates of three points along axis */
 static float
-_median3(struct kd_point *points, unsigned long i, unsigned long j,
-         unsigned long k, int axis)
+_median3(struct kd_point *points, size_t i, size_t j,
+         size_t k, int axis)
 {
     float a = points[i].point[axis];
     float b = points[j].point[axis];
@@ -158,10 +92,10 @@ _median3(struct kd_point *points, unsigned long i, unsigned long j,
 /* Restores the max-heap order along axis below root, in a heap of n
    points */
 static void
-_siftDown(struct kd_point *points, unsigned long root, unsigned long n,
+_siftDown(struct kd_point *points, size_t root, size_t n,
           int axis)
 {
-    unsigned long child;
+    size_t child;
 
     while ((child = 2 * root + 1) < n) {
         if (child + 1 < n &&
@@ -176,9 +110,9 @@ _siftDown(struct kd_point *points, unsigned long root, unsigned long n,
 
 /* Sorts n points along axis in O(n log n) time for any input order */
 static void
-_heapSort(struct kd_point *points, unsigned long n, int axis)
+_heapSort(struct kd_point *points, size_t n, int axis)
 {
-    unsigned long i;
+    size_t i;
 
     for(i = n / 2; i-- > 0;)
         _siftDown(points, i, n, axis);
@@ -196,17 +130,17 @@ _heapSort(struct kd_point *points, unsigned long n, int axis)
    partitions, so inputs that defeat the median-of-3 pivot cost
    O(n log n) instead of O(n^2). */
 static void
-_selectPoint(struct kd_point *points, unsigned long n, unsigned long k,
+_selectPoint(struct kd_point *points, size_t n, size_t k,
              int axis)
 {
-    unsigned long lo = 0, hi = n - 1, m;
+    size_t lo = 0, hi = n - 1, m;
     int rounds = 0;
 
     for(m = n; m > 1; m >>= 1)
         rounds += 2;
 
     while (lo < hi) {
-        unsigned long lt = lo, i = lo, gt = hi;
+        size_t lt = lo, i = lo, gt = hi;
         float pivot;
 
         if (rounds-- == 0) {
@@ -241,9 +175,9 @@ _selectPoint(struct kd_point *points, unsigned long n, unsigned long k,
 
 /* Returns 1 if any of the n points has a NaN coordinate */
 static int
-_hasNaN(struct kd_point *points, unsigned long n, int dim)
+_hasNaN(struct kd_point *points, size_t n, int dim)
 {
-    unsigned long i;
+    size_t i;
     int j;
 
     for(i = 0; i < n; i++)
@@ -255,7 +189,7 @@ _hasNaN(struct kd_point *points, unsigned long n, int dim)
 
 /* Returns 1 if a corner of the box from min to max has a NaN coordinate */
 static int
-_boxHasNaN(float *min, float *max, int dim)
+_boxHasNaN(const float *min, const float *max, int dim)
 {
     int j;
 
@@ -287,88 +221,95 @@ _destroyData(struct kdNode *node, void (*destr) (void *))
         destr(node->data);
 }
 
-/*! \brief build kd-tree structure
+/* Sets *status if status is non-NULL, and returns NULL */
+static kd_tree *
+_fail(kd_status *status, kd_status code)
+{
+    if (status)
+        *status = code;
+    return NULL;
+}
+
+/*!
+ * \brief build a kd-tree
  *
- * \param points an array of kd_points (struct with position vector
- * and data container). The array is reordered.
+ * \param points an array of n points. The array is reordered.
  *
- * \param nPoints the length of the points array.
+ * \param n the number of points.
  *
- * \param constr a pointer to a void *constructor() function to include
- * the data container in the tree; optional, can be NULL. If it
- * returns NULL for non-NULL data, the build fails.
+ * \param dim the number of coordinates per point. A spherical tree
+ * needs 2, for (RA, Dec) in radians.
  *
- * \param destr a pointer to a void destructor() function to free()
- * the data containers in the tree; optional, can be NULL, but should
- * be given if the constr argument is non-NULL.
+ * \param metric KD_CARTESIAN or KD_SPHERICAL.
  *
- * \param min a vector with the minimum positions of the corners of the
- * hyperrectangle containing the data.
+ * \param min the min corner of a box containing all points.
  *
- * \param max a vector with the maximum positions of the corners of
- * the hyperrectangle containing the data.
+ * \param max the max corner of that box.
  *
- * \param dim the dimensionality of the data.
+ * \param constr an optional function that copies each point's data
+ * into the tree. If it returns NULL for non-NULL data, the build fails.
  *
- * \param max_threads the maximal number of threads spawned for
- * construction of the tree. The threads will be unbalanced if this is
- * not a power of 2.
+ * \param destr an optional function that frees the data constr made.
+ * kd_free() and a failing build call it.
  *
- * \return root node of the tree, NULL if points is empty, min or max
- * is NULL, dim < 1, a point or box coordinate is NaN, constr fails or
- * memory runs out
+ * \param max_threads the maximal number of threads to build with. The
+ * threads are unbalanced if this is not a power of 2.
  *
- * The tree occupies two blocks of memory, one for its 2 * nPoints - 1
- * nodes and one for their coordinates.
+ * \param status optional. Set to KD_OK on success, or to the reason
+ * for failure.
+ *
+ * \return the tree, or NULL on failure
+ *
+ * The tree occupies three blocks of memory: the tree itself, its
+ * 2 * n - 1 nodes and their coordinates.
  */
-struct kdNode *
-kd_buildTree(struct kd_point *points, unsigned long nPoints,
-             void *(*constr) (void *), void (*destr) (void *),
-             float *min, float *max, int dim, int max_threads)
+kd_tree *
+kd_build(struct kd_point *points, size_t n, int dim, kd_metric metric,
+         const float *min, const float *max, void *(*constr) (void *),
+         void (*destr) (void *), int max_threads, kd_status *status)
 {
     struct kd_thread_data arg;
     struct kdNode *nodes;
+    kd_tree *tree;
     float *coords;
     size_t nnodes, stride;
 
-    if (!points || nPoints == 0) {
-        fprintf(stderr, "libkdtree: no points\n");
-        return NULL;
-    }
-    if (!min || !max) {
-        fprintf(stderr, "libkdtree: no bounding box\n");
-        return NULL;
-    }
-    if (dim < 1) {
-        fprintf(stderr, "libkdtree: dim must be at least 1\n");
-        return NULL;
-    }
-    if (_hasNaN(points, nPoints, dim) || _boxHasNaN(min, max, dim)) {
-        fprintf(stderr, "libkdtree: NaN coordinate\n");
-        return NULL;
-    }
+    if (!points || n == 0)
+        return _fail(status, KD_ENOPOINTS);
+    if (!min || !max || (metric != KD_CARTESIAN && metric != KD_SPHERICAL))
+        return _fail(status, KD_EINVAL);
+    if (dim < 1 || (metric == KD_SPHERICAL && dim != 2))
+        return _fail(status, KD_EDIM);
+    if (_hasNaN(points, n, dim) || _boxHasNaN(min, max, dim))
+        return _fail(status, KD_ENAN);
     stride = 3 * (size_t) dim;
-    if (nPoints > SIZE_MAX / (2 * stride * sizeof(float))) {
-        fprintf(stderr, "libkdtree: too many points\n");
-        return NULL;
-    }
-    nnodes = 2 * (size_t) nPoints - 1;
+    if (n > SIZE_MAX / (2 * stride * sizeof(float)))
+        return _fail(status, KD_ETOOMANY);
+    nnodes = 2 * n - 1;
 
+    tree = malloc(sizeof *tree);
     nodes = calloc(nnodes, sizeof *nodes);
     coords = malloc(nnodes * stride * sizeof *coords);
-    if (!nodes || !coords) {
-        perror("libkdtree");
+    if (!tree || !nodes || !coords) {
+        free(tree);
         free(nodes);
         free(coords);
-        return NULL;
+        return _fail(status, KD_ENOMEM);
     }
+    tree->root = nodes;
+    tree->n = n;
+    tree->dim = dim;
+    tree->metric = metric;
+    tree->ops = metric == KD_SPHERICAL ? kd_spherical_metric()
+        : kd_cartesian_metric();
+    tree->destr = destr;
 
     _placeNode(nodes, coords, dim);
     memcpy(nodes->min, min, dim * sizeof(float));
     memcpy(nodes->max, max, dim * sizeof(float));
 
     arg.points = points;
-    arg.nPoints = nPoints;
+    arg.nPoints = n;
     arg.constr = constr;
     arg.nodes = nodes;
     arg.coords = coords;
@@ -376,11 +317,12 @@ kd_buildTree(struct kd_point *points, unsigned long nPoints,
     arg.max_threads = max_threads;
     arg.dim = dim;
     if (!kd_doBuildTree(&arg)) {
-        fprintf(stderr, "libkdtree: constr failed\n");
-        kd_destroyTree(nodes, destr);
-        return NULL;
+        kd_free(tree);
+        return _fail(status, KD_ECONSTR);
     }
-    return nodes;
+    if (status)
+        *status = KD_OK;
+    return tree;
 }
 
 /* Builds a subtree into the nodes and coordinates of a->nodes and
@@ -396,7 +338,7 @@ kd_doBuildTree(void *threadarg)
     size_t stride = 3 * (size_t) a->dim;
     pthread_t threads[2];
     int threaded[2];
-    unsigned long pivot;
+    size_t pivot;
     int axis, i;
     void *ret;
 
@@ -465,56 +407,72 @@ kd_doBuildTree(void *threadarg)
     return child[0] && child[1] ? node : NULL;
 }
 
+
 /*!
- * \brief free the kd-tree data structure
+ * \brief free a tree
  *
- * \param node the root node of the tree to be destroyed, as returned
- * by kd_buildTree() or kd_sph_buildTree()
- *
- * \param destr optional destructor, called for the data of every node
- * that has any
+ * \param tree a tree returned by kd_build(), or NULL. The destructor
+ * given to kd_build() is called for the data of every point that has
+ * any.
  */
 void
-kd_destroyTree(struct kdNode *node, void (*destr) (void *))
+kd_free(kd_tree *tree)
 {
-    if (node == NULL)
+    if (tree == NULL)
         return;
-    if (destr)
-        _destroyData(node, destr);
+    if (tree->destr)
+        _destroyData(tree->root, tree->destr);
 
     /* The root starts both the node and the coordinate block */
-    free(node->location);
-    free(node);
+    free(tree->root->location);
+    free(tree->root);
+    free(tree);
 }
 
-/* end of tree construction and destruction */
-
-/* Functions dealing with result heaps */
-
-/* Insert the sub-tree starting at node into the result heap res */
-int
-kd_insertResTree(struct kdNode *node, struct pqueue *res)
+/*!
+ * \brief the number of points in a tree, or 0 for NULL
+ */
+size_t
+kd_tree_size(const kd_tree *tree)
 {
-    struct resItem *point;
+    return tree ? tree->n : 0;
+}
 
-    if (node == NULL)
-        return 1;
+/*!
+ * \brief the number of coordinates per point of a tree, or 0 for NULL
+ */
+int
+kd_tree_dim(const kd_tree *tree)
+{
+    return tree ? tree->dim : 0;
+}
 
-    if (!kd_insertResTree(node->left, res))
-        return 0;
-    if (kd_isleaf(node)) {
-        if ((point = kd_malloc(sizeof(struct resItem), "kd_insertResTree: "))
-            == NULL)
-            return 0;
+/*!
+ * \brief the metric of a tree, or KD_CARTESIAN for NULL
+ */
+kd_metric
+kd_tree_metric(const kd_tree *tree)
+{
+    return tree ? tree->metric : KD_CARTESIAN;
+}
 
-        point->node = node;
-        point->dist_sq = -1;
-        if (!kd_pqinsert(res, point)) {
-            free(point);
-            return 0;
-        }
-    }
-    if (!kd_insertResTree(node->right, res))
-        return 0;
-    return 1;
+/*!
+ * \brief squared distance between two points in a tree's metric
+ *
+ * \param tree the tree whose dimension and metric to use
+ *
+ * \param a the first point
+ *
+ * \param b the second point
+ *
+ * \return the squared Euclidean distance for a Cartesian tree, or the
+ * squared great-circle distance in radians² for a spherical tree, or
+ * -1 if any argument is NULL
+ */
+float
+kd_dist_sq(const kd_tree *tree, const float *a, const float *b)
+{
+    if (!tree || !a || !b)
+        return -1;
+    return tree->ops->dist_sq(a, b, tree->dim);
 }

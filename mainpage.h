@@ -42,37 +42,40 @@
  *
  * By default only the static library is built; pass
  * <tt>--enable-shared</tt> to configure for a shared one. Programs
- * include kdtree.h and link with <tt>-lkdtree -lpthread -lm</tt>.
+ * include kdtree.h and link with <tt>-lkdtree</tt>, plus
+ * <tt>-lpthread -lm</tt> against the static library.
  *
  * \section usage Using the library
  *
  * \subsection building Building a tree
  *
- * kd_buildTree() builds a Cartesian tree of any dimension, and
- * kd_sph_buildTree() builds a tree on the sphere. Both take an array
- * of ::kd_point structures, which they reorder in place. The tree copies
- * the coordinates, so the array can be freed afterwards.
+ * kd_build() builds a tree from an array of ::kd_point structures,
+ * which it reorders in place. The tree copies the coordinates, so the
+ * array can be freed afterwards.
  *
+ * - \c dim is the number of coordinates per point, and \c metric is
+ *   ::KD_CARTESIAN or ::KD_SPHERICAL. A spherical tree has \c dim 2.
  * - \c min and \c max are the corners of a box that holds all points.
  * - \c constr copies a point's data into the tree. Without it, the
- *   tree nodes carry no data. \c destr frees that copy when
- *   kd_destroyTree() destroys the tree.
+ *   tree carries no data. \c destr frees that copy when kd_free()
+ *   frees the tree.
  * - \c max_threads sets how many threads build the tree. Use a power
  *   of two; 1 builds in the calling thread.
  *
  * The tree needs at least one point. Searches only read the tree, so
  * several threads can search the same tree at once.
  *
+ * \subsection errors Errors
+ *
+ * kd_build() and the searches that return a queue take an optional
+ * ::kd_status pointer. On failure they return NULL and set the status,
+ * which kd_strerror() describes. The library prints nothing.
+ *
  * \subsection radius Search radius
  *
- * Every search takes \c max_dist_sq, a pointer to the \e squared
- * search radius. Nearest-neighbor searches shrink it as they find
- * closer points, so reset it before each search.
- *
- * kd_nearest() and kd_sph_nearest() always return a node. If no
- * point lies within the starting radius, that node is not the
- * nearest neighbor. A radius larger than any possible distance
- * avoids this.
+ * Searches take \c max_dist_sq, the \e squared search radius, by
+ * value. Only points closer than that count. kd_dist_sq() measures
+ * squared distances the same way as the tree's searches.
  *
  * \subsection spherical Spherical trees
  *
@@ -81,30 +84,27 @@
  * (declination) in [-&pi;/2, &pi;/2]. Distances are great-circle
  * angles in radians.
  *
- * A rectangle for kd_sph_ortRangeSearch() that crosses longitude 0
- * starts at a negative longitude: -10&deg; to 10&deg; becomes
- * <tt>min[0] = -10&deg;</tt>, <tt>max[0] = 10&deg;</tt> (in
- * radians). Longitudes above &pi; then count as negative, so
- * <tt>max[0]</tt> must not exceed &pi;.
+ * A box for kd_box() that crosses longitude 0 starts at a negative
+ * longitude: -10&deg; to 10&deg; becomes <tt>min[0] = -10&deg;</tt>,
+ * <tt>max[0] = 10&deg;</tt> (in radians). Longitudes above &pi; then
+ * count as negative, so <tt>max[0]</tt> must not exceed &pi;.
  *
- * \subsection results Result queues
+ * \subsection results Results
  *
- * kd_qnearest(), kd_range() and kd_ortRangeSearch(), and their
- * spherical counterparts, return a ::pqueue, or NULL on error.
+ * kd_nearest() fills a ::kd_hit and returns 1 if a point lies within
+ * the radius. kd_qnearest(), kd_range() and kd_box() return a
+ * ::kd_pqueue of hits.
  *
- * - The results sit at <tt>res->d[1]</tt> to
- *   <tt>res->d[res->size - 1]</tt>, so there are
- *   <tt>res->size - 1</tt> of them. Each ::resItem points to its tree
- *   node and holds the squared distance.
- * - Unordered results (\c KD_UNORDERED and rectangle searches) have
- *   <tt>dist_sq = -1</tt>.
- * - pqremove_min() and pqremove_max() hand out ordered results by
- *   increasing or decreasing distance.
- * - pqfree() frees a queue and the items still in it. Items taken out
- *   with pqremove_min() or pqremove_max() are the caller's to free.
+ * - kd_pqsize() gives the number of hits in a queue.
+ * - kd_pqremove_min() and kd_pqremove_max() hand out the hits by
+ *   increasing or decreasing distance. Hits of \c KD_UNORDERED range
+ *   searches and of kd_box() come out in no particular order, and
+ *   kd_box() hits have <tt>dist_sq = -1</tt>.
+ * - A hit taken out of a queue is the caller's to free with free().
+ *   kd_pqfree() frees a queue and the hits still in it.
  *
- * The results point into the tree, so they are only valid until the
- * tree is destroyed.
+ * A hit points into the tree, so it is only valid until the tree is
+ * freed.
  *
  * \section examples Examples
  *
@@ -124,7 +124,6 @@
  *
  * \include nn_spherical.c
  *
- * The longer programs <tt>src/example_cartesian.c</tt> and
- * <tt>src/example_spherical.c</tt> run every kind of search and time
- * them.
+ * The longer program <tt>src/example.c</tt> runs every kind of search
+ * on either kind of tree and times them.
  */

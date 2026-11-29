@@ -37,8 +37,7 @@ tests/test_*
 *.la
 .deps/
 .libs/
-src/example_cartesian
-src/example_spherical
+src/example
 src/nn_cartesian
 src/nn_spherical
 src/*.dat

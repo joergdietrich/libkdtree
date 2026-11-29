@@ -7,6 +7,23 @@
 
 #define NPOINTS 1000
 
+/* Builds a Cartesian tree, or a spherical one if spherical is set,
+   and checks that the build fails with status want */
+static void
+expect_failure(struct kd_point *points, const float *min, const float *max,
+               int spherical, kd_status want, const char *what)
+{
+    kd_status status = KD_OK;
+
+    if (kd_build(points, NPOINTS, 2, spherical ? KD_SPHERICAL : KD_CARTESIAN,
+                 min, max, NULL, NULL, 1, &status) != NULL ||
+        status != want) {
+        fprintf(stderr, "%s: status \"%s\" instead of \"%s\"\n", what,
+                kd_strerror(status), kd_strerror(want));
+        exit(EXIT_FAILURE);
+    }
+}
+
 /* The build calls copy() from several threads */
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static int ncopies, nfreed, fail_at;
@@ -40,7 +57,8 @@ main()
     static float coords[NPOINTS][2];
     static int ids[NPOINTS];
     float min[2] = { 0, 0 }, max[2] = { 1, 1 };
-    struct kdNode *tree;
+    kd_status status;
+    kd_tree *tree;
     int i, nthreads;
 
     srand48(3);
@@ -54,28 +72,34 @@ main()
 
     /* A NaN coordinate makes the build fail */
     coords[NPOINTS / 2][1] = NAN;
-    if (kd_buildTree(points, NPOINTS, NULL, NULL, min, max, 2, 1) != NULL ||
-        kd_sph_buildTree(points, NPOINTS, NULL, NULL, min, max, 1) != NULL) {
-        fprintf(stderr, "Tree built from a NaN coordinate\n");
-        exit(EXIT_FAILURE);
-    }
+    expect_failure(points, min, max, 0, KD_ENAN, "NaN coordinate");
+    expect_failure(points, min, max, 1, KD_ENAN, "Spherical NaN coordinate");
     coords[NPOINTS / 2][1] = 0.5;
 
     /* So does a NaN corner of the bounding box */
     max[1] = NAN;
-    if (kd_buildTree(points, NPOINTS, NULL, NULL, min, max, 2, 1) != NULL) {
-        fprintf(stderr, "Tree built with a NaN box corner\n");
+    expect_failure(points, min, max, 0, KD_ENAN, "NaN box corner");
+    max[1] = 1;
+
+    /* And a missing bounding box */
+    expect_failure(points, NULL, max, 0, KD_EINVAL, "No min corner");
+    expect_failure(points, min, NULL, 1, KD_EINVAL, "No max corner");
+
+    /* A spherical tree needs exactly 2 coordinates */
+    if (kd_build(points, NPOINTS, 3, KD_SPHERICAL, min, max, NULL, NULL, 1,
+                 &status) != NULL || status != KD_EDIM) {
+        fprintf(stderr, "Spherical tree built with 3 coordinates\n");
         exit(EXIT_FAILURE);
     }
-    max[1] = 1;
 
     for(nthreads = 1; nthreads <= 4; nthreads *= 4) {
         /* A failing constr makes the build fail, and the copies made
            before it are freed */
         ncopies = nfreed = 0;
         fail_at = NPOINTS / 2;
-        if (kd_buildTree(points, NPOINTS, copy, destroy, min, max, 2,
-                         nthreads) != NULL) {
+        if (kd_build(points, NPOINTS, 2, KD_CARTESIAN, min, max, copy,
+                     destroy, nthreads, &status) != NULL ||
+            status != KD_ECONSTR) {
             fprintf(stderr, "Tree built although constr failed\n");
             exit(EXIT_FAILURE);
         }
@@ -93,12 +117,13 @@ main()
         /* With a working constr every point gets its data */
         ncopies = nfreed = 0;
         fail_at = 0;
-        if ((tree = kd_buildTree(points, NPOINTS, copy, destroy, min, max,
-                                 2, nthreads)) == NULL) {
+        if ((tree = kd_build(points, NPOINTS, 2, KD_CARTESIAN, min, max,
+                             copy, destroy, nthreads, &status)) == NULL ||
+            status != KD_OK) {
             fprintf(stderr, "Building the tree failed\n");
             exit(EXIT_FAILURE);
         }
-        kd_destroyTree(tree, destroy);
+        kd_free(tree);
         if (nfreed != NPOINTS) {
             fprintf(stderr, "%d of %d data copies freed\n", nfreed, NPOINTS);
             exit(EXIT_FAILURE);

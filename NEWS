@@ -1,3 +1,40 @@
+libkdtree 1.0.0 (unreleased)
+============================
+
+Incompatible changes
+--------------------
+
+The API is new. One set of functions serves both kinds of tree:
+
+| 0.5                                   | 1.0                                  |
+|---------------------------------------|--------------------------------------|
+| kd_buildTree, kd_sph_buildTree        | kd_build(..., dim, metric, ...)      |
+| kd_destroyTree(root, destr)           | kd_free(tree)                        |
+| kd_nearest, kd_sph_nearest            | kd_nearest(tree, p, r2, &hit)        |
+| kd_qnearest, kd_sph_qnearest          | kd_qnearest(tree, p, r2, q, &status) |
+| kd_range, kd_sph_range                | kd_range(tree, p, r2, ordered, ...)  |
+| kd_ortRangeSearch, kd_sph_ortRange... | kd_box(tree, min, max, &status)      |
+| kd_dist_sq, kd_sph_dist_sq            | kd_dist_sq(tree, a, b)               |
+| struct pqueue, pqremove_min, ...      | kd_pqueue, kd_pqremove_min, ...      |
+| res->size - 1                         | kd_pqsize(res)                       |
+| struct resItem, item->node->location  | struct kd_hit, hit->location         |
+
+- kd_tree and kd_pqueue are opaque. struct kdNode is internal.
+- Searches take the squared radius by value and never change it.
+  kd_nearest returns 1 and fills a kd_hit only if a point lies within
+  the radius.
+- Failures set an optional kd_status, which kd_strerror describes.
+  The library no longer prints to stderr.
+- Hits of unordered range searches carry their distance instead of -1.
+- Counts are size_t, so searches can return more than 4G points.
+- kd_sph_dist, kd_printNode and kd_printTree are gone.
+
+Performance
+-----------
+
+- Spherical searches are 15-20% faster, because nearest-neighbor
+  searches measure distances only at the leaves.
+
 libkdtree 0.5.0
 ===============
 

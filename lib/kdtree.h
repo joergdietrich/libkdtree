@@ -2,116 +2,109 @@
  * \brief Include file for the kdtree library
  */
 
-#ifndef _KDTREE_H_
-#define _KDTREE_H_
+#ifndef KDTREE_H
+#define KDTREE_H
 
-#include <math.h>
-#include <stdlib.h>
-#include <stdint.h>
-#include <stdio.h>
-
+#include <stddef.h>
 
 /*!
- * \struct kd_point
+ * \brief why a call failed
+ */
+typedef enum kd_status {
+    KD_OK = 0,          /*!<no error */
+    KD_ENOMEM,          /*!<memory ran out */
+    KD_EINVAL,          /*!<a required argument is NULL, or the metric is unknown */
+    KD_ENOPOINTS,       /*!<no points were given */
+    KD_EDIM,            /*!<dim is below 1, or not 2 for a spherical tree */
+    KD_ENAN,            /*!<a point or box coordinate is NaN */
+    KD_ETOOMANY,        /*!<too many points to address */
+    KD_ECONSTR          /*!<the constructor returned NULL for non-NULL data */
+} kd_status;
+
+/*!
+ * \brief the geometry of a tree
+ */
+typedef enum kd_metric {
+    KD_CARTESIAN,       /*!<squared Euclidean distance in dim dimensions */
+    KD_SPHERICAL        /*!<squared great-circle distance between
+                         * (RA, Dec) points in radians */
+} kd_metric;
+
+/*!
  * \brief input point for building a tree
  *
  * The tree copies the coordinates, and copies the data only through
- * the constructor passed to kd_buildTree() or kd_sph_buildTree(). The
- * array of kd_points can be freed once the tree is built.
+ * the constructor passed to kd_build(). The array of kd_points can be
+ * freed once the tree is built.
  */
-typedef struct kd_point {
-    float *point;               /*!<vector of the point's coordinates */
+struct kd_point {
+    const float *point;         /*!<the point's dim coordinates */
     void *data;                 /*!<optional data, handed to the constructor */
-} kd_point;
+};
 
 /*!
- * \struct kdNode
- * \brief kd-tree node structure definition
+ * \brief a kd-tree
+ *
+ * Opaque. Holds the points, the dimension, the metric and the
+ * destructor for the data.
  */
-typedef struct kdNode {
-    float *location;            /*!<vector to the node's location */
-    float *min;                 /*!<vector to the min coordinates of the
-                                 * hyperrectangle */
-    float *max;                 /*!<vector to the max coordinates of the
-                                 * hyperrectangle */
-    int split;                  /*!<axis along which the tree bifurcates */
-    void *data;                 /*!<pointer to an optional data structure */
-    struct kdNode *left;        /*!<the left child of the tree node */
-    struct kdNode *right;       /*!<the right child of the tree node */
-} kdNode;
+typedef struct kd_tree kd_tree;
 
 /*!
- * \struct resItem
- * \brief result items, member of a priority queue
+ * \brief a search result
+ *
+ * Searches allocate each hit. The caller frees a hit with free() after
+ * taking it out of its queue.
  */
-typedef struct resItem {
-    struct kdNode *node;        /*!<pointer to a kdNode */
-    float dist_sq;              /*!<distance squared as the priority */
-} resItem;
+struct kd_hit {
+    const float *location;      /*!<the point's coordinates in the tree */
+    void *data;                 /*!<the point's constructed data, or NULL */
+    float dist_sq;              /*!<squared distance from the query point,
+                                 * or -1 for kd_box() */
+};
 
 /*!
- * \struct pqueue
- * \brief priority queue (min-max heap)
+ * \brief a queue of search results
+ *
+ * Opaque. A min-max heap that hands out hits by increasing or
+ * decreasing distance from the query point.
  */
-typedef struct pqueue {
-    uint32_t size;              /*!<current length of the queue */
-    uint32_t avail;             /*!<currently allocated queue elements */
-    struct resItem **d;         /*!<pointer to an array of result items */
-} pqueue;
-
+typedef struct kd_pqueue kd_pqueue;
 
 /*! Range searches return their results ordered by distance */
 #define KD_ORDERED (1)
 /*! Range searches return their results in no particular order */
 #define KD_UNORDERED (0)
 
+const char *kd_strerror(kd_status status);
 
-/* Building and destroying trees */
-struct kdNode *kd_buildTree(struct kd_point *points, unsigned long nPoints,
-                            void *(*constr) (void *), void (*destr) (void *),
-                            float *min, float *max, int dim, int max_threads);
-struct kdNode *kd_sph_buildTree(struct kd_point *points,
-                                unsigned long nPoints,
-                                void *(*constr) (void *),
-                                void (*destr) (void *), float *min,
-                                float *max, int max_threads);
-void kd_destroyTree(struct kdNode *node, void (*destr) (void *));
+/* Trees */
+kd_tree *kd_build(struct kd_point *points, size_t n, int dim,
+                  kd_metric metric, const float *min, const float *max,
+                  void *(*constr) (void *), void (*destr) (void *),
+                  int max_threads, kd_status *status);
+void kd_free(kd_tree *tree);
+size_t kd_tree_size(const kd_tree *tree);
+int kd_tree_dim(const kd_tree *tree);
+kd_metric kd_tree_metric(const kd_tree *tree);
+float kd_dist_sq(const kd_tree *tree, const float *a, const float *b);
 
-/* Searches in Cartesian trees */
-struct kdNode *kd_nearest(struct kdNode *node, float *p, float *max_dist_sq,
-                          int dim);
-struct pqueue *kd_qnearest(struct kdNode *node, float *p,
-                           float *max_dist_sq, unsigned int q, int dim);
-struct pqueue *kd_range(struct kdNode *node, float *p, float *max_dist_sq,
-                        int dim, int ordered);
-struct pqueue *kd_ortRangeSearch(struct kdNode *node, float *min, float *max,
-                                 int dim);
-
-/* Searches in spherical trees */
-struct kdNode *kd_sph_nearest(struct kdNode *node, float *p,
-                              float *max_dist_sq);
-struct pqueue *kd_sph_qnearest(struct kdNode *node, float *p,
-                               float *max_dist_sq, unsigned int q);
-struct pqueue *kd_sph_range(struct kdNode *node, float *p, float *max_dist_sq,
-                            int ordered);
-struct pqueue *kd_sph_ortRangeSearch(struct kdNode *node, float *min,
-                                     float *max);
-
-/* Distances */
-float kd_dist_sq(float *x, float *y, int dim);
-float kd_sph_dist(float *x, float *y);
-float kd_sph_dist_sq(float *x, float *y);
+/* Searches */
+int kd_nearest(const kd_tree *tree, const float *p, float max_dist_sq,
+               struct kd_hit *hit);
+kd_pqueue *kd_qnearest(const kd_tree *tree, const float *p,
+                       float max_dist_sq, size_t q, kd_status *status);
+kd_pqueue *kd_range(const kd_tree *tree, const float *p,
+                    float max_dist_sq, int ordered, kd_status *status);
+kd_pqueue *kd_box(const kd_tree *tree, const float *min, const float *max,
+                  kd_status *status);
 
 /* Result queues */
-struct resItem **pqremove_min(struct pqueue *q, struct resItem **d);
-struct resItem **pqremove_max(struct pqueue *q, struct resItem **d);
-struct resItem **pqpeek_min(struct pqueue *q, struct resItem **d);
-struct resItem **pqpeek_max(struct pqueue *q, struct resItem **d);
-void pqfree(struct pqueue *q);
+size_t kd_pqsize(const kd_pqueue *q);
+int kd_pqremove_min(kd_pqueue *q, struct kd_hit **hit);
+int kd_pqremove_max(kd_pqueue *q, struct kd_hit **hit);
+int kd_pqpeek_min(const kd_pqueue *q, struct kd_hit **hit);
+int kd_pqpeek_max(const kd_pqueue *q, struct kd_hit **hit);
+void kd_pqfree(kd_pqueue *q);
 
-/* Debugging */
-void kd_printNode(struct kdNode *node, void (*printData) (void *));
-void kd_printTree(struct kdNode *node);
-
-
-#endif                          /* _KDTREE_H_ */
+#endif                          /* KDTREE_H */
