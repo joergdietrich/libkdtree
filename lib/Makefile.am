@@ -19,6 +19,6 @@ libkdtree_core_la_SOURCES = kdtree_build.c kdtree_search.c \
 lib_LTLIBRARIES = libkdtree.la
 libkdtree_la_SOURCES = kdtree_all.c
 libkdtree_la_LIBADD = -lpthread -lm
-libkdtree_la_LDFLAGS = $(AM_LDFLAGS) -version-info 1:0:0
+libkdtree_la_LDFLAGS = $(AM_LDFLAGS) -version-info 2:0:0
 
 include_HEADERS = kdtree.h

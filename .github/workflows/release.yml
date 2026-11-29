@@ -1,0 +1,77 @@
+name: Release
+
+# A push to master whose configure.ac version has no tag yet releases
+# that version: it tags the commit and publishes the distcheck tarball
+# with the version's NEWS section as notes.
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Find the version
+        id: version
+        run: |
+          version=$(sed -n 's/^AC_INIT(libkdtree, *\([^,]*\),.*/\1/p' configure.ac)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/$version" >/dev/null; then
+            echo "$version is already tagged"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install tools
+        if: steps.version.outputs.new == 'true'
+        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool
+
+      - name: Build the tarball
+        if: steps.version.outputs.new == 'true'
+        run: |
+          autoreconf -fi
+          ./configure
+          make -j"$(nproc)" distcheck
+
+      # The NEWS section of the version, without its title
+      - name: Write the notes
+        if: steps.version.outputs.new == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v v="libkdtree $VERSION" '
+            $0 == v { on = 1; getline; next }
+            on && /^libkdtree [0-9]/ { exit }
+            on' NEWS > notes.md
+          test -s notes.md
+          tarball="libkdtree-$VERSION.tar.gz"
+          sum=$(sha256sum "$tarball" | cut -d' ' -f1)
+          printf '\n---\n\n`%s` is the `make dist` tarball and includes `configure`. SHA-256: `%s`\n' \
+            "$tarball" "$sum" >> notes.md
+
+      - name: Tag and release
+        if: steps.version.outputs.new == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$VERSION" -m "libkdtree $VERSION"
+          git push origin "refs/tags/$VERSION"
+          gh release create "$VERSION" "libkdtree-$VERSION.tar.gz" \
+            --verify-tag --title "libkdtree $VERSION" --notes-file notes.md
