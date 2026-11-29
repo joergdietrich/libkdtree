@@ -1,13 +1,15 @@
 name: Release
 
-# A push to master whose configure.ac version has no tag yet releases
-# that version: it tags the commit and publishes the distcheck tarball
-# with the version's NEWS section as notes.
+# A master commit that passes CI and whose configure.ac version has no
+# release yet releases that version: it tags the commit and publishes
+# the distcheck tarball with the version's NEWS section as notes. To
+# retry a failed release, re-run this workflow's run.
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [master]
-  workflow_dispatch:
 
 permissions:
   contents: write
@@ -18,23 +20,42 @@ concurrency:
 
 jobs:
   release:
+    # Only CI runs of this repository's own master, not pull requests
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'master' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
 
+      # The version is new until it has a release, so that a run that
+      # pushed the tag but failed to release can be retried
       - name: Find the version
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -n 's/^AC_INIT(libkdtree, *\([^,]*\),.*/\1/p' configure.ac)
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if git ls-remote --exit-code --tags origin "refs/tags/$version" >/dev/null; then
-            echo "$version is already tagged"
-            echo "new=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "new=true" >> "$GITHUB_OUTPUT"
-          fi
+          code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$version")
+          case $code in
+            200) echo "$version is already released"
+                 echo "new=false" >> "$GITHUB_OUTPUT" ;;
+            404) echo "new=true" >> "$GITHUB_OUTPUT" ;;
+            *)   echo "Looking up the release of $version failed: HTTP $code"
+                 exit 1 ;;
+          esac
 
       - name: Install tools
         if: steps.version.outputs.new == 'true'
@@ -71,7 +92,20 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$VERSION" -m "libkdtree $VERSION"
-          git push origin "refs/tags/$VERSION"
+          # A tag left by an earlier failed run must be on this commit.
+          # git ls-remote --exit-code exits with 2 only for no match.
+          if git ls-remote --exit-code --tags origin "refs/tags/$VERSION" >/dev/null; then
+            tagged=$(git ls-remote --tags origin "refs/tags/$VERSION^{}" | cut -f1)
+            if [ "$tagged" != "$SHA" ]; then
+              echo "Tag $VERSION is on ${tagged:-an unknown commit}, not $SHA"
+              exit 1
+            fi
+            echo "$VERSION is already tagged on this commit"
+          else
+            rc=$?
+            [ "$rc" -eq 2 ] || exit "$rc"
+            git tag -a "$VERSION" -m "libkdtree $VERSION"
+            git push origin "refs/tags/$VERSION"
+          fi
           gh release create "$VERSION" "libkdtree-$VERSION.tar.gz" \
             --verify-tag --title "libkdtree $VERSION" --notes-file notes.md

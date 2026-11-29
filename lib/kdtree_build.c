@@ -5,9 +5,10 @@
 #include "kdtree_internal.h"
 
 /* Set by the first failing constr, so that all build threads stop.
-   Threads check it once per subtree of KD_STOP_EVERY to
-   2 * KD_STOP_EVERY - 1 points, which every path to a leaf passes
-   through once in trees of at least KD_STOP_EVERY points. */
+   Every path to a leaf in a tree of at least KD_STOP_EVERY points
+   passes through one or two subtrees of KD_STOP_EVERY to
+   2 * KD_STOP_EVERY - 1 points. Threads check the flag at the first
+   of them only, so once per path. */
 #define KD_STOP_EVERY 64
 
 struct kd_stop {
@@ -22,6 +23,7 @@ struct kd_thread_data {
     size_t nPoints;             /* number of points */
     void *(*constr) (void *);
     struct kd_stop *stop;
+    int checked;                /* whether an ancestor checked stop */
     struct kdNode *nodes;       /* the subtree's 2 * nPoints - 1 nodes */
     float *coords;              /* their coordinates, 3 * dim per node */
     int depth;
@@ -355,6 +357,7 @@ kd_build(struct kd_point *points, size_t n, int dim, kd_metric metric,
     arg.nPoints = n;
     arg.constr = constr;
     arg.stop = &stop;
+    arg.checked = 0;
     arg.nodes = nodes;
     arg.coords = coords;
     arg.depth = 0;
@@ -393,9 +396,12 @@ kd_doBuildTree(void *threadarg)
     int axis, i;
     void *ret;
 
-    if (a->constr && a->nPoints >= KD_STOP_EVERY &&
-        a->nPoints < 2 * KD_STOP_EVERY && _stopped(a->stop))
-        return NULL;
+    if (a->constr && !a->checked && a->nPoints >= KD_STOP_EVERY &&
+        a->nPoints < 2 * KD_STOP_EVERY) {
+        if (_stopped(a->stop))
+            return NULL;
+        a->checked = 1;         /* copied into both children below */
+    }
 
     axis = a->depth % a->dim;
     node->split = axis;

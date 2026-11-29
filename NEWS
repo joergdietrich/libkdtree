@@ -60,8 +60,10 @@ becomes
 
     tree = kd_build(points, n, 2, KD_SPHERICAL, min, max, constr, destr,
                     4, &status);
-    if (!tree)
+    if (!tree) {
         fprintf(stderr, "%s\n", kd_strerror(status));
+        return 1;
+    }
     if (kd_nearest(tree, p, 0.01, &hit))
         ... hit.location, hit.data, hit.dist_sq ...
     kd_free(tree);
