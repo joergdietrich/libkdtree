@@ -14,6 +14,9 @@ on:
 permissions:
   contents: write
 
+# GitHub keeps only the newest waiting run of a group. If several master
+# commits pass CI during a release, the tag can land on a later commit
+# with the same version.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -57,6 +60,23 @@ jobs:
                  exit 1 ;;
           esac
 
+      # The NEWS section of the version, without its title. Checked
+      # before the build, so that a NEWS heading still marked
+      # "(unreleased)" fails fast.
+      - name: Write the notes
+        if: steps.version.outputs.new == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v v="libkdtree $VERSION" '
+            $0 == v { on = 1; getline; next }
+            on && /^libkdtree [0-9]/ { exit }
+            on' NEWS > notes.md
+          if [ ! -s notes.md ]; then
+            echo "NEWS has no section headed \"libkdtree $VERSION\""
+            exit 1
+          fi
+
       - name: Install tools
         if: steps.version.outputs.new == 'true'
         run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool
@@ -68,17 +88,11 @@ jobs:
           ./configure
           make -j"$(nproc)" distcheck
 
-      # The NEWS section of the version, without its title
-      - name: Write the notes
+      - name: Add the checksum to the notes
         if: steps.version.outputs.new == 'true'
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          awk -v v="libkdtree $VERSION" '
-            $0 == v { on = 1; getline; next }
-            on && /^libkdtree [0-9]/ { exit }
-            on' NEWS > notes.md
-          test -s notes.md
           tarball="libkdtree-$VERSION.tar.gz"
           sum=$(sha256sum "$tarball" | cut -d' ' -f1)
           printf '\n---\n\n`%s` is the `make dist` tarball and includes `configure`. SHA-256: `%s`\n' \
@@ -92,12 +106,15 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # A tag left by an earlier failed run must be on this commit.
+          # A tag left by an earlier run or pushed by hand must be on
+          # this commit. An annotated tag names its commit in the
+          # peeled ref ^{}, a lightweight tag in the ref itself.
           # git ls-remote --exit-code exits with 2 only for no match.
-          if git ls-remote --exit-code --tags origin "refs/tags/$VERSION" >/dev/null; then
-            tagged=$(git ls-remote --tags origin "refs/tags/$VERSION^{}" | cut -f1)
+          if ref=$(git ls-remote --exit-code --tags origin "refs/tags/$VERSION"); then
+            peeled=$(git ls-remote --tags origin "refs/tags/$VERSION^{}")
+            tagged=$(echo "${peeled:-$ref}" | cut -f1)
             if [ "$tagged" != "$SHA" ]; then
-              echo "Tag $VERSION is on ${tagged:-an unknown commit}, not $SHA"
+              echo "Tag $VERSION is on $tagged, not $SHA"
               exit 1
             fi
             echo "$VERSION is already tagged on this commit"

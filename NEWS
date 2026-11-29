@@ -36,8 +36,8 @@ The API is new. One set of functions serves both kinds of tree:
 - kd_sph_dist, kd_printNode and kd_printTree are gone.
 - kd_build returns KD_EINVAL for a metric other than KD_CARTESIAN or
   KD_SPHERICAL.
-- Spherical boxes that cross RA = 0 keep the 0.5 convention: they are
-  given with min[0] < 0.
+- Spherical boxes that cross RA = 0 are given with min[0] < 0, as in
+  0.5.
 
 Migrating from 0.5
 ------------------

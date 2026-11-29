@@ -289,8 +289,8 @@ _fail(kd_status *status, kd_status code)
  * \param max the max corner of that box.
  *
  * \param constr an optional function that copies each point's data
- * into the tree. If it returns NULL for non-NULL data, the build stops
- * in all threads and fails.
+ * into the tree. If it returns NULL for non-NULL data, the build fails,
+ * and the other build threads stop soon after.
  *
  * \param destr an optional function that frees the data constr made.
  * kd_free() and a failing build call it.

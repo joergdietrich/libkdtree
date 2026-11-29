@@ -2,6 +2,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 
 #include <kdtree.h>
 
@@ -28,16 +29,23 @@ expect_failure(struct kd_point *points, const float *min, const float *max,
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static int ncopies, nfreed, fail_at;
 
-/* Copies an int, failing on call number fail_at */
+/* Copies an int, failing on call number fail_at. The calls after the
+   failure take 1 ms each, so that the build stops them long before
+   the other threads could finish. */
 static void *
 copy(void *data)
 {
+    struct timespec ms = { 0, 1000000 };
     int *p, n;
 
     pthread_mutex_lock(&lock);
     n = ++ncopies;
     pthread_mutex_unlock(&lock);
-    if (n == fail_at || (p = malloc(sizeof(int))) == NULL)
+    if (n == fail_at)
+        return NULL;
+    if (fail_at && n > fail_at)
+        nanosleep(&ms, NULL);
+    if ((p = malloc(sizeof(int))) == NULL)
         return NULL;
     *p = *(int *) data;
     return p;
