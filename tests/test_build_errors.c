@@ -114,6 +114,20 @@ main()
             exit(EXIT_FAILURE);
         }
 
+        /* A failure stops the other threads too. Each thread builds a
+           quarter of the points, so the threads that don't fail would
+           copy at least half of them if they went on. */
+        ncopies = nfreed = 0;
+        fail_at = 1;
+        if (kd_build(points, NPOINTS, 2, KD_CARTESIAN, min, max, copy,
+                     destroy, nthreads, &status) != NULL ||
+            status != KD_ECONSTR || nfreed != ncopies - 1 ||
+            ncopies > NPOINTS / 2) {
+            fprintf(stderr, "constr called %d times after the first call "
+                    "failed\n", ncopies - 1);
+            exit(EXIT_FAILURE);
+        }
+
         /* With a working constr every point gets its data */
         ncopies = nfreed = 0;
         fail_at = 0;
