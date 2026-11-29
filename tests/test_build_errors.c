@@ -122,15 +122,27 @@ main()
             exit(EXIT_FAILURE);
         }
 
-        /* A failure stops the other threads too. Each thread builds a
-           quarter of the points, so the threads that don't fail would
-           copy at least half of them if they went on. */
+        /* A failure stops the other threads too. With 4 threads each
+           builds 250 points. Once the flag is set, each other thread
+           makes at most 127 more copies (2 * KD_STOP_EVERY - 1 in
+           kdtree_build.c), 381 in all, and 750 if it went on. This
+           assumes the failing thread sets the flag before the others
+           make 120 copies, which take at least 120 ms in copy(). */
         ncopies = nfreed = 0;
         fail_at = 1;
         if (kd_build(points, NPOINTS, 2, KD_CARTESIAN, min, max, copy,
                      destroy, nthreads, &status) != NULL ||
-            status != KD_ECONSTR || nfreed != ncopies - 1 ||
-            ncopies > NPOINTS / 2) {
+            status != KD_ECONSTR) {
+            fprintf(stderr, "Tree built although the first constr "
+                    "failed\n");
+            exit(EXIT_FAILURE);
+        }
+        if (nfreed != ncopies - 1) {
+            fprintf(stderr, "%d of %d data copies freed after the first "
+                    "constr failed\n", nfreed, ncopies - 1);
+            exit(EXIT_FAILURE);
+        }
+        if (ncopies > NPOINTS / 2) {
             fprintf(stderr, "constr called %d times after the first call "
                     "failed\n", ncopies - 1);
             exit(EXIT_FAILURE);

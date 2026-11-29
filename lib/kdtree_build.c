@@ -4,13 +4,14 @@
 
 #include "kdtree_internal.h"
 
-/* Set by the first failing constr, so that all build threads stop.
-   Every path to a leaf in a tree of at least KD_STOP_EVERY points
+/* Every path to a leaf in a tree of at least KD_STOP_EVERY points
    passes through one or two subtrees of KD_STOP_EVERY to
-   2 * KD_STOP_EVERY - 1 points. Threads check the flag at the first
-   of them only, so once per path. */
+   2 * KD_STOP_EVERY - 1 points. Threads check the stop flag at the
+   first of them only, so once per path. After a constr fails, each
+   other thread calls constr at most 2 * KD_STOP_EVERY - 1 more times. */
 #define KD_STOP_EVERY 64
 
+/* Set by the first failing constr, so that the other threads stop */
 struct kd_stop {
     pthread_mutex_t lock;
     int failed;
@@ -364,12 +365,13 @@ kd_build(struct kd_point *points, size_t n, int dim, kd_metric metric,
     arg.max_threads = max_threads;
     arg.dim = dim;
     stop.failed = 0;
-    if (pthread_mutex_init(&stop.lock, NULL)) {
+    if (constr && pthread_mutex_init(&stop.lock, NULL)) {
         kd_free(tree);
         return _fail(status, KD_ENOMEM);
     }
     built = kd_doBuildTree(&arg) != NULL;
-    pthread_mutex_destroy(&stop.lock);
+    if (constr)
+        pthread_mutex_destroy(&stop.lock);
     if (!built) {
         kd_free(tree);
         return _fail(status, KD_ECONSTR);
