@@ -4,12 +4,27 @@
 
 #include "kdtree_internal.h"
 
+/* Every path to a leaf in a tree of at least KD_STOP_EVERY points
+   passes through one or two subtrees of KD_STOP_EVERY to
+   2 * KD_STOP_EVERY - 1 points. Threads check the stop flag at the
+   first of them only, so once per path. After a constr fails, each
+   other thread calls constr at most 2 * KD_STOP_EVERY - 1 more times. */
+#define KD_STOP_EVERY 64
+
+/* Set by the first failing constr, so that the other threads stop */
+struct kd_stop {
+    pthread_mutex_t lock;
+    int failed;
+};
+
 /* Arguments for building a subtree, possibly in its own thread */
 struct kd_thread_data {
     int max_threads;
     struct kd_point *points;    /* points of the subtree */
     size_t nPoints;             /* number of points */
     void *(*constr) (void *);
+    struct kd_stop *stop;
+    int checked;                /* whether an ancestor checked stop */
     struct kdNode *nodes;       /* the subtree's 2 * nPoints - 1 nodes */
     float *coords;              /* their coordinates, 3 * dim per node */
     int depth;
@@ -17,6 +32,34 @@ struct kd_thread_data {
 };
 
 static void *kd_doBuildTree(void *threadarg);
+
+/* Whether constr has failed in any thread */
+static int
+_stopped(struct kd_stop *stop)
+{
+    int failed;
+
+    pthread_mutex_lock(&stop->lock);
+    failed = stop->failed;
+    pthread_mutex_unlock(&stop->lock);
+    return failed;
+}
+
+/* Copies a leaf's data with constr. Returns 0 and stops the build if
+   constr fails. */
+static int
+_construct(struct kd_thread_data *a, struct kdNode *node)
+{
+    void *data = a->points[0].data;
+
+    node->data = a->constr(data);
+    if (node->data || !data)
+        return 1;
+    pthread_mutex_lock(&a->stop->lock);
+    a->stop->failed = 1;
+    pthread_mutex_unlock(&a->stop->lock);
+    return 0;
+}
 
 inline float
 kd_sqr(float x)
@@ -247,7 +290,8 @@ _fail(kd_status *status, kd_status code)
  * \param max the max corner of that box.
  *
  * \param constr an optional function that copies each point's data
- * into the tree. If it returns NULL for non-NULL data, the build fails.
+ * into the tree. If it returns NULL for non-NULL data, the build fails,
+ * and the other build threads stop soon after.
  *
  * \param destr an optional function that frees the data constr made.
  * kd_free() and a failing build call it.
@@ -269,6 +313,8 @@ kd_build(struct kd_point *points, size_t n, int dim, kd_metric metric,
          void (*destr) (void *), int max_threads, kd_status *status)
 {
     struct kd_thread_data arg;
+    struct kd_stop stop;
+    int built;
     struct kdNode *nodes;
     kd_tree *tree;
     float *coords;
@@ -311,12 +357,22 @@ kd_build(struct kd_point *points, size_t n, int dim, kd_metric metric,
     arg.points = points;
     arg.nPoints = n;
     arg.constr = constr;
+    arg.stop = &stop;
+    arg.checked = 0;
     arg.nodes = nodes;
     arg.coords = coords;
     arg.depth = 0;
     arg.max_threads = max_threads;
     arg.dim = dim;
-    if (!kd_doBuildTree(&arg)) {
+    stop.failed = 0;
+    if (constr && pthread_mutex_init(&stop.lock, NULL)) {
+        kd_free(tree);
+        return _fail(status, KD_ENOMEM);
+    }
+    built = kd_doBuildTree(&arg) != NULL;
+    if (constr)
+        pthread_mutex_destroy(&stop.lock);
+    if (!built) {
         kd_free(tree);
         return _fail(status, KD_ECONSTR);
     }
@@ -342,16 +398,18 @@ kd_doBuildTree(void *threadarg)
     int axis, i;
     void *ret;
 
+    if (a->constr && !a->checked && a->nPoints >= KD_STOP_EVERY &&
+        a->nPoints < 2 * KD_STOP_EVERY) {
+        if (_stopped(a->stop))
+            return NULL;
+        a->checked = 1;         /* copied into both children below */
+    }
+
     axis = a->depth % a->dim;
     node->split = axis;
     if (a->nPoints == 1) {
         memcpy(node->location, a->points[0].point, box);
-        if (a->constr) {
-            node->data = a->constr(a->points[0].data);
-            if (!node->data && a->points[0].data)
-                return NULL;
-        }
-        return node;
+        return !a->constr || _construct(a, node) ? node : NULL;
     }
 
     /*

@@ -1,8 +1,14 @@
-libkdtree 1.0.0 (unreleased)
-============================
+libkdtree 1.0.0
+===============
+
+1.0.0 freezes the API and ABI. Later 1.x releases stay compatible.
 
 Incompatible changes
 --------------------
+
+- The library version is 2:0:0, so shared builds have the soname
+  libkdtree.so.2. Programs built against 0.5 must be ported and
+  rebuilt.
 
 The API is new. One set of functions serves both kinds of tree:
 
@@ -28,6 +34,71 @@ The API is new. One set of functions serves both kinds of tree:
 - Hits of unordered range searches carry their distance instead of -1.
 - Counts are size_t, so searches can return more than 4G points.
 - kd_sph_dist, kd_printNode and kd_printTree are gone.
+- kd_build returns KD_EINVAL for a metric other than KD_CARTESIAN or
+  KD_SPHERICAL.
+- Spherical boxes that cross RA = 0 are given with min[0] < 0, as in
+  0.5.
+
+Migrating from 0.5
+------------------
+
+A 0.5 nearest-neighbor search on a spherical tree
+
+    struct kdNode *root, *nn;
+    float r2 = 0.01;
+
+    root = kd_sph_buildTree(points, n, constr, destr, min, max, 4);
+    nn = kd_sph_nearest(root, p, &r2);
+    ... nn->location, nn->data, r2 ...
+    kd_destroyTree(root, destr);
+
+becomes
+
+    kd_tree *tree;
+    struct kd_hit hit;
+    kd_status status;
+
+    tree = kd_build(points, n, 2, KD_SPHERICAL, min, max, constr, destr,
+                    4, &status);
+    if (!tree) {
+        fprintf(stderr, "%s\n", kd_strerror(status));
+        return 1;
+    }
+    if (kd_nearest(tree, p, 0.01, &hit))
+        ... hit.location, hit.data, hit.dist_sq ...
+    kd_free(tree);
+
+The searches that return a queue work as before, through new names:
+
+    kd_pqueue *res;
+    struct kd_hit *h;
+
+    res = kd_range(tree, p, 0.01, KD_ORDERED, &status);
+    while (kd_pqremove_min(res, &h)) {
+        ... h->location, h->data, h->dist_sq ...
+        free(h);
+    }
+    kd_pqfree(res);
+
+Watch for these changes in behavior:
+
+- kd_nearest returns 0 when no point lies within the radius. The 0.5
+  version returned some node anyway.
+- No search changes the radius it is given. Read distances from the
+  hits instead.
+- kd_pqsize(res) is the number of hits. The 0.5 equivalent was
+  res->size - 1.
+- A NULL result means the search failed, and status says why. An
+  empty queue means nothing was found.
+- Hits of kd_box have dist_sq = -1, as before.
+
+Fixes
+-----
+
+- A NaN query point or radius finds nothing. Spherical searches used
+  to return hits at distance pi for a NaN point.
+- A failing constr stops the build in all threads, not only in the
+  thread it failed in.
 
 Performance
 -----------

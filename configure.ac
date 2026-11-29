@@ -1,7 +1,7 @@
 # Process this file with autoconf to produce a configure script.
 
 AC_PREREQ(2.59)
-AC_INIT(libkdtree, 0.5.0, astro@joergdietrich.com)
+AC_INIT(libkdtree, 1.0.0, astro@joergdietrich.com)
 AM_INIT_AUTOMAKE(foreign)
 AC_CONFIG_SRCDIR([lib/kdtree_build.c])
 AC_CONFIG_HEADER([config.h])

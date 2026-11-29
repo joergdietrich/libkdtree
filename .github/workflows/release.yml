@@ -1,0 +1,128 @@
+name: Release
+
+# A master commit that passes CI and whose configure.ac version has no
+# release yet releases that version: it tags the commit and publishes
+# the distcheck tarball with the version's NEWS section as notes. To
+# retry a failed release, re-run this workflow's run.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [master]
+
+permissions:
+  contents: write
+
+# GitHub keeps only the newest waiting run of a group. If several master
+# commits pass CI during a release, the tag can land on a later commit
+# with the same version.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # Only CI runs of this repository's own master, not pull requests
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'master' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      # The version is new until it has a release, so that a run that
+      # pushed the tag but failed to release can be retried
+      - name: Find the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^AC_INIT(libkdtree, *\([^,]*\),.*/\1/p' configure.ac)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$version")
+          case $code in
+            200) echo "$version is already released"
+                 echo "new=false" >> "$GITHUB_OUTPUT" ;;
+            404) echo "new=true" >> "$GITHUB_OUTPUT" ;;
+            *)   echo "Looking up the release of $version failed: HTTP $code"
+                 exit 1 ;;
+          esac
+
+      # The NEWS section of the version, without its title. Checked
+      # before the build, so that a NEWS heading still marked
+      # "(unreleased)" fails fast.
+      - name: Write the notes
+        if: steps.version.outputs.new == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v v="libkdtree $VERSION" '
+            $0 == v { on = 1; getline; next }
+            on && /^libkdtree [0-9]/ { exit }
+            on' NEWS > notes.md
+          if [ ! -s notes.md ]; then
+            echo "NEWS has no section headed \"libkdtree $VERSION\""
+            exit 1
+          fi
+
+      - name: Install tools
+        if: steps.version.outputs.new == 'true'
+        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool
+
+      - name: Build the tarball
+        if: steps.version.outputs.new == 'true'
+        run: |
+          autoreconf -fi
+          ./configure
+          make -j"$(nproc)" distcheck
+
+      - name: Add the checksum to the notes
+        if: steps.version.outputs.new == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          tarball="libkdtree-$VERSION.tar.gz"
+          sum=$(sha256sum "$tarball" | cut -d' ' -f1)
+          printf '\n---\n\n`%s` is the `make dist` tarball and includes `configure`. SHA-256: `%s`\n' \
+            "$tarball" "$sum" >> notes.md
+
+      - name: Tag and release
+        if: steps.version.outputs.new == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # A tag left by an earlier run or pushed by hand must be on
+          # this commit. An annotated tag names its commit in the
+          # peeled ref ^{}, a lightweight tag in the ref itself.
+          # git ls-remote --exit-code exits with 2 only for no match.
+          if ref=$(git ls-remote --exit-code --tags origin "refs/tags/$VERSION"); then
+            peeled=$(git ls-remote --tags origin "refs/tags/$VERSION^{}")
+            tagged=$(echo "${peeled:-$ref}" | cut -f1)
+            if [ "$tagged" != "$SHA" ]; then
+              echo "Tag $VERSION is on $tagged, not $SHA"
+              exit 1
+            fi
+            echo "$VERSION is already tagged on this commit"
+          else
+            rc=$?
+            [ "$rc" -eq 2 ] || exit "$rc"
+            git tag -a "$VERSION" -m "libkdtree $VERSION"
+            git push origin "refs/tags/$VERSION"
+          fi
+          gh release create "$VERSION" "libkdtree-$VERSION.tar.gz" \
+            --verify-tag --title "libkdtree $VERSION" --notes-file notes.md
